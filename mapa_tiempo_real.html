@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rescate — Mapa en vivo</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  #map{position:absolute;inset:0}
+  #bar{position:absolute;z-index:1000;left:12px;right:12px;top:12px;
+    background:rgba(20,26,34,.92);color:#e8edf4;padding:10px 14px;border-radius:12px;
+    font-size:.9rem;box-shadow:0 4px 18px rgba(0,0,0,.3)}
+  #bar b{color:#4da3ff}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#2bd9a3;margin-right:6px;
+    animation:p 1.4s infinite}
+  @keyframes p{50%{opacity:.3}}
+</style>
+</head>
+<body>
+<div id="bar"><span class="dot"></span><span id="info">Conectando…</span></div>
+<div id="map"></div>
+<script>
+  // ====== CONFIGURA ESTO UNA VEZ ======
+  const SUPA_URL = "https://ywymvjzgbacnlnpdreqb.supabase.co";   // proyecto rescate-movil
+  const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl3eW12anpnYmFjbmxucGRyZXFiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg2MTQzODMsImV4cCI6MjExNDE5MDM4M30.8MU1M1I2MGv7bKYAW9SJCVBTLqkrAkjd-2yuaVK7RXE";  // anon key
+  // =====================================
+  const id = new URLSearchParams(location.search).get('id') || 's24';
+
+  const map = L.map('map').setView([-6.07, -79.08], 13);
+
+  // Vista SATELITAL (se ven las casas) — Esri World Imagery, sin llave
+  const satelite = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    {maxZoom:19, attribution:'© Esri, Maxar, Earthstar Geographics'}).addTo(map);
+  // Nombres de calles y lugares encima del satélite
+  const etiquetas = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+    {maxZoom:19}).addTo(map);
+  // Vista de calles (alternativa, por si la prefieres)
+  const calles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {maxZoom:19, attribution:'© OpenStreetMap'});
+  L.control.layers({'Satélite': satelite, 'Calles': calles}, {'Nombres': etiquetas}).addTo(map);
+
+  let marker = null;
+
+  function pintar(row){
+    if(!row || row.lat == null) return;
+    const p = [row.lat, row.lng];
+    if(!marker){ marker = L.marker(p).addTo(map); map.setView(p, 16); }
+    else { marker.setLatLng(p); map.panTo(p); }
+    const t = row.actualizado ? new Date(row.actualizado).toLocaleString('es-PE') : '—';
+    document.getElementById('info').innerHTML =
+      `<b>${id}</b> · ${t} · ±${Math.round(row.precision||0)} m`;
+  }
+
+  const sb = supabase.createClient(SUPA_URL, SUPA_KEY);
+
+  async function cargar(){
+    try{
+      const { data } = await sb.from('ubicacion').select('*').eq('id', id).maybeSingle();
+      if(data) pintar(data);
+      else document.getElementById('info').textContent = 'Aún sin ubicación para '+id;
+    }catch(e){ document.getElementById('info').textContent = 'Error de conexión'; }
+  }
+
+  sb.channel('ubic-'+id)
+    .on('postgres_changes',
+      { event:'*', schema:'public', table:'ubicacion', filter:`id=eq.${id}` },
+      payload => pintar(payload.new))
+    .subscribe();
+
+  cargar();
+  setInterval(cargar, 30000); // respaldo por si el realtime se cae
+</script>
+</body>
+</html>
